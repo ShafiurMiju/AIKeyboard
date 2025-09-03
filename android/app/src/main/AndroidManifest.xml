@@ -37,5 +37,12 @@
             android:name="android.view.im"
             android:resource="@xml/method" />
       </service>
+      
+      <!-- Settings Activity for API Key -->
+      <activity
+        android:name=".SettingsActivity"
+        android:label="AI Keyboard Settings"
+        android:exported="true">
+      </activity>
     </application>
 </manifest>

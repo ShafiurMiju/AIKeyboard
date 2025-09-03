@@ -14,6 +14,9 @@ import android.os.VibrationEffect;
 import android.os.Build;
 import android.view.LayoutInflater;
 import android.graphics.Typeface;
+import android.widget.Toast;
+import android.os.AsyncTask;
+import android.util.Log;
 
 // Import the R class for resource access
 import com.aikeyboard.R;
@@ -21,6 +24,17 @@ import com.aikeyboard.R;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+
+// Imports for API calls
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import org.json.JSONObject;
+import org.json.JSONArray;
+import org.json.JSONException;
 
 public class BengaliKeyboardService extends InputMethodService {
 
@@ -33,6 +47,15 @@ public class BengaliKeyboardService extends InputMethodService {
     private boolean isBengaliShiftEnabled = false; // Track Bengali shift state
     private long lastShiftClickTime = 0;
     private Vibrator vibrator;
+    
+    // AI processing related fields
+    private static final String TAG = "AIKeyboard";
+    private static final String GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
+    private static final String MODEL_NAME = "openai/gpt-oss-120b"; // Using Llama3-70b instead of the decommissioned 8b model
+    private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
+    private boolean isProcessingAI = false;
+    private OkHttpClient client;
+    private String apiKey = null;
 
     // Bengali keyboard primary keys layout (without shift)
     private final String[][] bengaliKeysPrimary = {
@@ -84,6 +107,16 @@ public class BengaliKeyboardService extends InputMethodService {
         // Initialize with capitalization enabled
         shouldCapitalize = true;
         
+        // Initialize OkHttpClient for API calls with longer timeouts
+        client = new OkHttpClient.Builder()
+                .connectTimeout(30, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .build();
+                
+        // Try to load API key
+        apiKey = ApiKeyManager.getApiKey(getApplicationContext());
+        
         // Inflate the keyboard layout
         View keyboardView = LayoutInflater.from(this).inflate(R.layout.keyboard_layout, null);
         
@@ -97,6 +130,14 @@ public class BengaliKeyboardService extends InputMethodService {
             isSpecialCharsMode = !isSpecialCharsMode; // Toggle special characters mode
             specialCharsKey.setText(isSpecialCharsMode ? (isBengaliMode ? "বাংলা" : "ABC") : "!@#");
             createKeyboardLayout();
+            vibrateOnKeyPress();
+        });
+        
+        // Set up the AI button
+        Button aiButton = keyboardView.findViewById(R.id.aiButton);
+        aiButton.setOnClickListener(v -> {
+            applyButtonPressEffect((Button)v);
+            processAIRequest();
             vibrateOnKeyPress();
         });
         
@@ -379,5 +420,155 @@ public class BengaliKeyboardService extends InputMethodService {
         
         lastShiftClickTime = currentTime;
         createKeyboardLayout();
+    }
+    
+    /**
+     * Process the AI request with the current text content
+     */
+    private void processAIRequest() {
+        if (isProcessingAI) {
+            showToast("AI is already processing, please wait");
+            return;
+        }
+        
+        // Get the input connection to access text
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) {
+            showToast("Cannot access text input");
+            return;
+        }
+        
+        // Get text before cursor - adjust this based on your needs
+        // Here we're getting up to 1000 characters
+        CharSequence textBeforeCursor = ic.getTextBeforeCursor(1000, 0);
+        
+        if (textBeforeCursor == null || textBeforeCursor.length() == 0) {
+            showToast("Please type something before using AI");
+            return;
+        }
+        
+        // Show processing indicator
+        showToast("Processing with AI...");
+        isProcessingAI = true;
+        
+        // Execute the network request in background
+        new GroqApiTask().execute(textBeforeCursor.toString());
+    }
+    
+    /**
+     * AsyncTask to handle the Groq API request
+     */
+    private class GroqApiTask extends AsyncTask<String, Void, String> {
+        @Override
+        protected String doInBackground(String... params) {
+            String userInput = params[0];
+            String response = "";
+            
+            try {
+                // Create JSON request for Groq API
+                JSONObject jsonBody = new JSONObject();
+                jsonBody.put("model", MODEL_NAME);
+                jsonBody.put("max_tokens", 200);
+                
+                // Create messages array with system and user messages
+                JSONArray messagesArray = new JSONArray();
+                
+                // System message to provide context
+                JSONObject systemMessage = new JSONObject();
+                systemMessage.put("role", "system");
+                systemMessage.put("content", "Make it USA native. Just convert the text. No extra things.");
+                messagesArray.put(systemMessage);
+                
+                // User message with the input text
+                JSONObject userMessage = new JSONObject();
+                userMessage.put("role", "user");
+                userMessage.put("content", userInput);
+                messagesArray.put(userMessage);
+                
+                // Add messages to request
+                jsonBody.put("messages", messagesArray);
+                
+                // Create request body
+                RequestBody body = RequestBody.create(jsonBody.toString(), JSON);
+                
+                // Get API key
+                if (apiKey == null) {
+                    apiKey = ApiKeyManager.getApiKey(getApplicationContext());
+                    if (apiKey == null || apiKey.trim().isEmpty()) {
+                        return "Error: API key not configured. Please set up your Groq API key.";
+                    }
+                }
+                
+                // Build the request
+                Request request = new Request.Builder()
+                        .url(GROQ_API_URL)
+                        .post(body)
+                        .addHeader("Authorization", "Bearer " + apiKey)
+                        .addHeader("Content-Type", "application/json")
+                        .build();
+                
+                // Execute the request
+                Response apiResponse = client.newCall(request).execute();
+                
+                // Parse response
+                if (apiResponse.isSuccessful() && apiResponse.body() != null) {
+                    String responseBody = apiResponse.body().string();
+                    JSONObject jsonResponse = new JSONObject(responseBody);
+                    
+                    // Get the first choice's message content
+                    JSONArray choices = jsonResponse.getJSONArray("choices");
+                    if (choices.length() > 0) {
+                        JSONObject firstChoice = choices.getJSONObject(0);
+                        JSONObject message = firstChoice.getJSONObject("message");
+                        response = message.getString("content");
+                    }
+                } else {
+                    response = "Error: " + (apiResponse.body() != null ? apiResponse.body().string() : "Unknown error");
+                    Log.e(TAG, "API error: " + response);
+                }
+            } catch (Exception e) {
+                response = "Error: " + e.getMessage();
+                Log.e(TAG, "Exception in API call", e);
+            }
+            
+            return response;
+        }
+        
+        @Override
+        protected void onPostExecute(String result) {
+            isProcessingAI = false;
+            
+            // Get input connection again (in case it's changed)
+            InputConnection ic = getCurrentInputConnection();
+            if (ic == null) {
+                showToast("Cannot access text input");
+                return;
+            }
+            
+            // Delete the user input - this is optional, you may want to keep it
+            // Here we're showing how to replace the input with AI response
+            // But you could also just append the AI response
+            
+            // First delete existing text - adjust the number based on how much you want to delete
+            CharSequence textBeforeCursor = ic.getTextBeforeCursor(1000, 0);
+            if (textBeforeCursor != null && textBeforeCursor.length() > 0) {
+                // Delete the existing text
+                ic.deleteSurroundingText(textBeforeCursor.length(), 0);
+            }
+            
+            // Commit the AI response text
+            if (result != null && !result.isEmpty()) {
+                ic.commitText(result, 1);
+            } else {
+                ic.commitText("Sorry, couldn't generate a response", 1);
+            }
+        }
+    }
+    
+    /**
+     * Show a short toast message
+     */
+    private void showToast(String message) {
+        Toast.makeText(getApplicationContext(), message, Toast.LENGTH_SHORT).show();
     }
 }
