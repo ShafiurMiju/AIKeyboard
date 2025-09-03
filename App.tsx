@@ -3,7 +3,7 @@
  * @format
  */
 
-import React, { useState } from 'react';
+import React from 'react';
 import { 
   StatusBar, 
   useColorScheme, 
@@ -16,11 +16,9 @@ import {
   TouchableOpacity
 } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
-import KeyboardScreen from './src/screens/KeyboardScreen';
 
 function App() {
   const isDarkMode = useColorScheme() === 'dark';
-  const [showKeyboard, setShowKeyboard] = useState(false);
 
   const openKeyboardSettings = () => {
     if (Platform.OS === 'ios') {
@@ -30,24 +28,12 @@ function App() {
     }
   };
 
-  if (showKeyboard) {
-    return <KeyboardScreen />;
-  }
-
   return (
     <SafeAreaProvider>
       <StatusBar barStyle={isDarkMode ? 'light-content' : 'dark-content'} />
       <SafeAreaView style={styles.container}>
         <ScrollView contentContainerStyle={styles.scrollContent}>
-          <Text style={styles.title}>AIKeyboard - বাংলা কীবোর্ড</Text>
-          <Text style={styles.subtitle}>Ridmik Style Bengali Keyboard</Text>
-          
-          <TouchableOpacity 
-            style={styles.testKeyboardButton} 
-            onPress={() => setShowKeyboard(true)}
-          >
-            <Text style={styles.settingsButtonText}>Test Keyboard UI</Text>
-          </TouchableOpacity>
+          <Text style={styles.title}>AI Keyboard - বাংলা কীবোর্ড</Text>
           
           <View style={styles.instructionCard}>
             <Text style={styles.instructionTitle}>How to Enable the Keyboard</Text>
